@@ -51,7 +51,7 @@ Verify healthcare staff licenses and documents with an AI pipeline, keep people 
 4. In another terminal, run `make migrate` and then `make seed` to load the synthetic demo organization and users.
 5. Open the frontend URL shown by `make dev` and sign in with one of the seeded users (listed in `scripts/seed/README.md`). The seed includes an Admin, who can add further users from the Admin screen.
 
-In a brand-new environment with no users, set `BOOTSTRAP_ADMIN_EMAIL` and run `make bootstrap-admin` to create the first Admin. It refuses to run if an Admin already exists.
+In a brand-new environment with no users, set `BOOTSTRAP_ADMIN_EMAIL` (and `BOOTSTRAP_ORG_NAME` if no organization exists yet), run `make migrate`, then `make bootstrap-admin` to create the first Admin. It refuses to run if an Admin already exists. The Admin becomes active on their first sign-in with that email.
 
 To work without any model credentials, set `LLM_PROVIDER=fake`. Model-backed steps then return scripted responses, which is enough to exercise every flow and human review screen.
 

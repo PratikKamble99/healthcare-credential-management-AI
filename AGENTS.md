@@ -71,6 +71,7 @@ All commands run from the repo root through `make` (the Makefile is created in t
 | `make evals` | LLM evaluation suites (needs model credentials) |
 | `make gen-client` | Regenerate the frontend API client from OpenAPI |
 | `make check` | lint + typecheck + test (run before saying a task is done) |
+| `make audit` | Known-vulnerability scan of locked dependencies (pip-audit, npm audit) |
 
 ## 6. Definition of done
 

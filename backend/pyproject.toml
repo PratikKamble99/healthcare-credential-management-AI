@@ -1,0 +1,82 @@
+[project]
+name = "hcms-backend"
+version = "0.1.0"
+description = "Healthcare Credentials Management System - API and worker"
+requires-python = ">=3.13,<3.14"
+# Ranges record intent from docs/TECH_STACK.md; uv.lock pins exact versions.
+dependencies = [
+    "fastapi~=0.165.0",
+    "uvicorn~=0.54.0",
+    "pydantic~=2.14.0",
+    "pydantic-settings~=2.16.0",
+    "sqlalchemy[asyncio]~=2.1.0",
+    "alembic~=1.20.0",
+    "psycopg[binary]~=3.3.0",
+    "pgvector~=0.5.0",
+    "langgraph~=1.2.0",
+    "langgraph-checkpoint-postgres~=3.2.0",
+    "langchain-core~=1.8.0",
+    "langchain-aws~=1.10.0",
+    "langchain-anthropic~=1.7.0",
+    "boto3~=1.44.0",
+    "sqlglot~=30.0",
+    "presidio-analyzer~=2.2.0",
+    "presidio-anonymizer~=2.2.0",
+    "procrastinate~=3.12.0",
+    "sse-starlette~=3.7.0",
+    "httpx~=0.28.0",
+    "tenacity~=9.2.0",
+    "pyjwt[crypto]~=2.15.0",
+    "structlog~=26.1.0",
+    "opentelemetry-sdk~=1.45.0",
+    "opentelemetry-exporter-otlp-proto-http~=1.45.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff~=0.17.0",
+    "mypy~=2.4.0",
+    "pytest~=9.2.0",
+    "pytest-asyncio~=1.5.0",
+    "testcontainers[postgres]~=4.15.0",
+    "pip-audit",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E", "W", "F", "I", "B", "UP", "N", "SIM", "RUF",
+    "S",      # security (bandit rules)
+    "ASYNC",  # blocking calls in async code
+    "DTZ",    # naive datetimes (CODING_STANDARDS: UTC, timezone-aware only)
+    "G",      # no f-strings / formatting in log calls
+    "T20",    # no print()
+    "PT",     # pytest style
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",          # assert is how pytest tests work
+    "S105", "S106",  # synthetic passwords in test fixtures
+]
+
+[tool.mypy]
+strict = true
+files = ["app", "tests", "migrations"]
+explicit_package_bases = true  # module names from paths, e.g. tests.integration.pg
+plugins = ["pydantic.mypy"]
+
+[tool.pydantic-mypy]
+init_forbid_extra = true
+init_typed = true
+warn_required_dynamic_aliases = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
+xfail_strict = true
+filterwarnings = ["error"]  # AGENTS.md definition of done: no new warnings
+asyncio_default_fixture_loop_scope = "function"

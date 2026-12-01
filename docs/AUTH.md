@@ -66,15 +66,17 @@ Rules:
 | Visibility | Granting the Admin role notifies all other Admins |
 | Audit | Every user administration action records actor, target, action, old and new values |
 | Separation of duties | Admins have no access to credentials, documents, verifications, approvals, reports, policies or chat. The employee directory used for linking shows only name, job role and department |
-| Strong sign-in | MFA for Admins is enforced at the identity provider; where the provider includes an authentication-method claim, the API checks it for Admin requests |
+| Strong sign-in | MFA for Admins is enforced at the identity provider, and the API checks the token's `amr` claim on every Admin request: it must contain `mfa` or a second-factor method (`otp`, `hwk`, `swk`, `sms`, `tel`, `fpt`, `face`, `iris`, `retina`, `vbm`, `sc`); a password alone is refused with 403 `mfa_required` and audited. `OIDC_ADMIN_MFA=required` (default) also refuses Admin tokens without an `amr` claim; `when_claimed` trusts the provider when the claim is absent and is refused in production. The local Keycloak realm emits `amr` (`pwd`, `otp`) and makes the dev admin set up TOTP on first sign-in; that first sign-in carries only `pwd`, so the admin signs in once more with the code |
 
 ### 1.5 Bootstrapping the first Admin
 
-In a new environment with no users, `make bootstrap-admin` creates one invited Admin from `BOOTSTRAP_ADMIN_EMAIL`. It refuses to run if any Admin already exists, and the action is audited with the system as the actor. All further users are added from the Admin screen.
+In a new environment with no users, `make bootstrap-admin` creates one invited Admin from `BOOTSTRAP_ADMIN_EMAIL`. It refuses to run if any Admin already exists (in any status), and the action is audited with the system as the actor. All further users are added from the Admin screen.
+
+It is an operator command, run like migrations as `app_migrator` (`DATABASE_MIGRATION_URL`), never by the API. It uses the single existing organization or, if there is none, creates one named `BOOTSTRAP_ORG_NAME` in `ORG_TIMEZONE`; it refuses if there are several. Migration `0005` gives `app_migrator` the INSERT policies it needs.
 
 ### 1.6 Local development
 
-Keycloak runs in Docker with seeded sign-in accounts. `make seed` creates matching app users for every role, including an Admin, so local sign-in behaves exactly like production. There is no "dev login bypass" in the code.
+Keycloak runs in Docker with seeded sign-in accounts. `make seed` creates matching app users for every role, including an Admin, so local sign-in behaves exactly like production. There is no "dev login bypass" in the code. The seeded users start as `invited` and become active on their first sign-in (Keycloak's subject IDs are only known then). `make seed` refuses to run unless `APP_ENV` is `local` or `test`.
 
 ## 2. The Principal
 
@@ -119,12 +121,16 @@ Every protected operation has a named action. The single `authz` policy decides 
 | `dashboard.read` | Yes | No | Yes | No |
 | `insights.usage.read`, `insights.audit.read` | No | No | Yes | No |
 | `user.read`, `user.invite`, `user.resend_invite` | No | No | No | Org |
+| `user.update` (display name only) | No | No | No | Org |
 | `user.change_role`, `user.link_employee` | No | No | No | Org (not self) |
 | `user.deactivate`, `user.reactivate` | No | No | No | Org (not self) |
 | `user_admin_audit.read` | No | No | No | Org |
 | `notification.read` | Own | Own | Own | Own |
+| `profile.read` (`GET /v1/me`) | Own | Own | Own | Own |
 
-"Org" = any record in the user's organization. "Own" = records linked to the nurse's employee ID. "Audience" = policies whose audience includes the role.
+"Org" = any record in the user's organization. "Own" = records linked to the nurse's employee ID (for `notification.read` and `profile.read`: the caller's own user account). "Audience" = policies whose audience includes the role. The approval decisions also require the approval's `required_role` to be the caller's role.
+
+The catalogue lives in code (`backend/app/authz/domain.py`, `POLICY`); a test keeps it identical to this table. There is no database copy of it.
 
 ### Resource rules beyond role
 

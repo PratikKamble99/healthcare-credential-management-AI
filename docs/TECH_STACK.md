@@ -38,6 +38,7 @@ Versions below were the latest stable releases on the package registries on **20
 | JWT and JWKS | PyJWT | 2.15.x | OIDC token validation |
 | Logging | structlog | 26.1.x | Structured JSON logs with masking processors |
 | Tracing | OpenTelemetry SDK | 1.45.x | Spans for requests, nodes, tools and model calls |
+| Trace export | opentelemetry-exporter-otlp-proto-http | 1.45.x | OTLP over HTTP, only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; request spans come from our own middleware (no auto-instrumentation) |
 | LLM tracing (optional) | LangSmith SDK | 0.16.x | Only with a BAA or self-hosting; off by default |
 
 ## Backend quality tools
@@ -93,14 +94,16 @@ Versions below were the latest stable releases on the package registries on **20
 | API mocking | MSW | 3.0.x |
 | End-to-end tests | Playwright | 1.65.x |
 | Lint | ESLint | 10.x |
+| TypeScript lint rules | typescript-eslint | 8.74.x |
+| React hook lint rules | eslint-plugin-react-hooks | 7.1.x |
 | Format | Prettier | 3.10.x |
 
 ## Local development services
 
 | Service | Purpose |
 | --- | --- |
-| PostgreSQL with pgvector (Docker) | Database, job queue, checkpoints |
-| Keycloak (Docker) | Local OIDC identity provider with seeded users per role |
+| PostgreSQL with pgvector (Docker, `pgvector/pgvector:0.8.7-pg17-trixie`) | Database, job queue, checkpoints |
+| Keycloak (Docker, `quay.io/keycloak/keycloak:26.8.2`) | Local OIDC identity provider with seeded users per role |
 | Local file storage | Document storage in development |
 
 ## Things deliberately not used

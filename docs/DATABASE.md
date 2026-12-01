@@ -45,7 +45,6 @@ erDiagram
 | --- | --- | --- |
 | `organizations` | `id, name, timezone` | |
 | `roles` | `name` (`hr`, `nurse`, `compliance_officer`, `admin`), `description` | Seeded |
-| `role_permissions` | `role, action` | Mirrors the `authz` action catalogue; checked in tests |
 | `users` | `id, org_id, email, display_name, role, status, idp_issuer?, idp_subject?, employee_id?, invited_by, invited_at, invite_expires_at, activated_at?, deactivated_at?, deactivated_by?, deactivation_reason?, last_login_at?, version` | Status `invited, active, expired, deactivated`. `uq_users_org_email`; `uq_users_issuer_subject`; `uq_users_employee_id` (one user per employee). Role and status change only through the `users` service; history kept in `audit_log` with old and new values |
 | `feature_flags` | `key, org_id, enabled, roles[], user_ids[]` | |
 
@@ -92,19 +91,23 @@ erDiagram
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
-| `audit_log` | `id bigserial, org_id, user_id?, actor_type, action, resource, resource_id, detail jsonb, request_id, at` | Append-only: no UPDATE/DELETE grants; detail is masked |
-| `outbox` | `id, org_id, kind, payload jsonb, created_at, dispatched_at?, attempts, last_error?` | Written in the same transaction as the change |
-| `idempotency_keys` | `key, user_id, endpoint, request_hash, response jsonb, created_at` | Expire after 24 hours |
+| `audit_log` | `id bigint identity, org_id, user_id?, actor_type, action, resource, resource_id, detail jsonb, request_id, at` | Append-only: no UPDATE/DELETE grants, no UPDATE/DELETE policies (so even the owner changes nothing), and a trigger refuses TRUNCATE for every role (migration `0008`); detail is masked. User-administration events use `resource = 'user'`. Authorization denials use `action = 'authz.denied'` with the requested action and reason in `detail`, written in their own transaction so the denial's rollback cannot erase them. `org_id` is NULL only for `actor_type = 'anonymous'` sign-in refusals (person with no account); those store the issuer and a SHA-256 of the subject, never an email, and are not readable through the app |
+| `outbox` | `id, org_id, kind, payload jsonb, created_at, dispatched_at?, attempts, last_error?` | Written in the same transaction as the change. `payload` holds IDs and counts only. The dispatcher finds orgs with pending rows through the `SECURITY DEFINER` function `outbox_pending_orgs()` (returns org IDs only), then reads each org's rows as `system` and queues each job in the same transaction that sets `dispatched_at`. `last_error` holds the error type only. The hourly housekeeping job deletes sent rows after 7 days (migration `0009`: `system` may delete only rows with `dispatched_at` set; it finds orgs through `housekeeping_org_ids()`, org IDs only) |
+| `idempotency_keys` | `org_id, user_id, key, endpoint, request_hash, response jsonb, created_at` | PK `(org_id, user_id, key)`. Expire after 24 hours (system job deletes) |
 | `llm_calls` | `id, at, org_id, user_id?, role, thread_id?, run_id?, node, intent?, provider, model, prompt_version, input_tokens, output_tokens, cached_tokens, cost_usd, latency_ms, attempt, fallback_used, status, error_type?` | No prompt or response text |
 | `llm_prices` | `provider, model, effective_from, input_per_mtok, output_per_mtok, cached_per_mtok` | Updated from the provider's pricing page |
-| Procrastinate tables | Managed by the job library | Created through its migrations |
-| LangGraph checkpoint tables | Managed by the checkpointer | Created by its setup step inside a migration |
+| Procrastinate tables | Managed by the job library | Migration `0003` applies a vendored copy of the 3.12.0 schema (`migrations/sql/`); a library upgrade needs a new migration with its delta files. No RLS: job arguments hold IDs only. The hourly housekeeping job deletes succeeded, cancelled and aborted jobs 7 days after they finish; failed (dead) jobs are kept |
+| LangGraph checkpoint tables (`checkpoints`, `checkpoint_blobs`, `checkpoint_writes`) | Library columns + `org_id uuid NOT NULL DEFAULT rls_org_id()` | Migration `0006` applies a verbatim copy of langgraph-checkpoint-postgres 3.2.1's migrations and records them in `checkpoint_migrations`, so the library's `setup()` is never needed. RLS forced (ADR-027); the checkpointer runs on the scoped session's connection (`core/checkpoint.py`). Thread IDs: `chat:<user_id>:<session_id>`, otherwise `<kind>:<id>`. A test fails when the installed library's migrations change |
 
 ## 4. Row-level security
 
-Each transaction sets three session values with transaction-local scope: `app.org_id`, `app.role`, `app.employee_id`. Workers use `app.role = 'system'` with a fixed org.
+Each transaction sets four session values with transaction-local scope: `app.org_id`, `app.role`, `app.user_id`, `app.employee_id`. Workers use `app.role = 'system'` with a fixed org and no user. `app.user_id` enforces "own only" rows (users, chat sessions, notifications, idempotency keys), since Admins and Compliance Officers have no employee link.
 
-All business tables have RLS **enabled and forced**.
+How `core/db` does it: `set_config(name, value, true)` with bound parameters, run on every transaction a session begins. A session without an `RlsContext` cannot start a transaction. Missing values are empty strings. Policies read them only through the helper functions `rls_org_id()`, `rls_role()`, `rls_user_id()`, `rls_employee_id()`, which turn empty into NULL, so a missing value matches no rows. The app also refuses any database login that is a superuser, has `BYPASSRLS`, or owns tables (so it can never run as `app_migrator`); table owners are also covered by `FORCE ROW LEVEL SECURITY`.
+
+**Sign-in before RLS context.** Sign-in must find the user before their org is known. Three `SECURITY DEFINER` functions owned by `app_migrator` (migration `0002`) do only that: `auth_user_by_subject`, `auth_first_sign_in` (binds an invited user by email, activates, audits) and `auth_record_refusal`. A fourth, `auth_touch_last_login` (migration `0007`), sets `users.last_login_at` for an accepted active user at most once every 15 minutes, without changing `version`. They read and write through policies limited `TO app_migrator`. `app_rw` may only execute them; without RLS values it still sees no rows in any table.
+
+All business tables have RLS **enabled and forced**. The RLS suite (`backend/tests/integration/test_rls.py`) checks the table below for every table and role with raw SQL, and fails if a new table lacks forced RLS or is missing from the suite. Note that UPDATE and DELETE statements with a WHERE clause only touch rows that also pass a SELECT policy, so a role that must change rows needs a matching SELECT policy.
 
 | Table group | HR | Nurse | Compliance Officer | Admin | System (workers) |
 | --- | --- | --- | --- | --- | --- |
@@ -117,13 +120,18 @@ All business tables have RLS **enabled and forced**.
 | chat_sessions | Own only | Own only | Own only | None | Write |
 | notifications | Own only | Own only | Own only | Own only | Write |
 | audit_log | Insert only | Insert only | Insert, read | Insert; read user-administration events | Insert |
+| organizations | Read own org | Read own org | Read own org | Read own org | Read own org |
+| feature_flags | Read in org | Read in org | Read in org | Read and write in org | Read |
+| outbox | Insert | Insert | Insert | Insert | Read and update (dispatcher); delete sent rows (housekeeping) |
+| idempotency_keys | Own only | Own only | Own only | Own only | Read and delete expired only (older than 24 hours) |
 | llm_calls | None | None | Read | None | Insert |
+| LangGraph checkpoints | Own chat threads; verification and report threads in org | Own chat threads only | Own chat threads; verification and report threads in org | None | All threads in org |
 
 ## 5. Database roles
 
 | Role | Used by | Rights |
 | --- | --- | --- |
-| `app_migrator` | Migrations only | Owns schema objects |
+| `app_migrator` | Migrations and the `make bootstrap-admin` operator command only | Owns schema objects; policies `TO app_migrator` (migrations `0002`, `0005`) let sign-in functions and bootstrap read and write the few rows they need |
 | `app_rw` | API and workers | DML on business tables, subject to RLS; no DDL |
 | `sql_reader` | The org Q&A SQL tool only | `SELECT` on approved views only |
 
@@ -167,7 +175,9 @@ All views are created `WITH (security_invoker = true)` so RLS applies to the cal
 | Data | Retention | Mechanism |
 | --- | --- | --- |
 | Documents | TBD | Scheduled job deletes files and marks rows |
-| Chat checkpoints | TBD | Scheduled job deletes old threads |
+| Chat checkpoints | TBD for deleting threads. History: threads idle 24 hours keep only their latest state | Hourly housekeeping job trims history (`aprune` keep_latest); deleting old threads waits for the agreed period (T10.3); a deleted chat session deletes its thread (T7.2) |
 | Audit log | TBD (typically long) | Archive, never edit |
 | `llm_calls` | 13 months | Scheduled delete |
-| Idempotency keys | 24 hours | Scheduled delete |
+| Idempotency keys | 24 hours | Hourly housekeeping job (`app/core/housekeeping.py`) |
+| Sent outbox rows | 7 days | Hourly housekeeping job |
+| Finished background jobs | 7 days (failed jobs kept) | Hourly housekeeping job |

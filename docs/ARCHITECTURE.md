@@ -177,7 +177,7 @@ Every tool receives the `Principal` from server config, checks `authz`, writes a
 | Unit of work | `core/db` | Services own transaction boundaries; repositories never commit |
 | Outbox | `core/outbox` | Side effects (jobs, events, emails) written in the same transaction, dispatched after commit |
 | Job queue | `core/jobs` | Postgres-backed queue behind an interface; retries with backoff; dead-letter status |
-| Events | `core/events` | Run and approval events published to SSE subscribers; Postgres LISTEN/NOTIFY first, swappable |
+| Events | `core/events` | Run and approval events published to SSE subscribers; Postgres LISTEN/NOTIFY first, swappable. Published inside the change's transaction (`pg_notify` delivers only on commit), so events need no outbox. Event data holds IDs, enums and template text only |
 | LLM gateway | `llm` | Single entry point for all model calls (routing, retries, fallback, budgets, usage logs) |
 | Prompt registry | `prompts` | Versioned prompt files; version recorded on every call |
 | Guardrails | `guardrails` | Input and output checks around every chat turn and model answer |

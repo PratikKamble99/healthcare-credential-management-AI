@@ -42,6 +42,7 @@ All errors use RFC 9457 problem details with these members:
 
 | Code | Status | When |
 | --- | --- | --- |
+| `malformed_request` | 400 | Request could not be read (framework-level) |
 | `validation_failed` | 422 | Field validation errors |
 | `file_too_large` | 413 | Upload over the limit |
 | `file_type_not_allowed` | 415 | Content type not in the allow-list |
@@ -50,8 +51,10 @@ All errors use RFC 9457 problem details with these members:
 | `invite_expired` | 403 | First sign-in after the invitation expired |
 | `email_not_verified` | 403 | First sign-in with an unverified email |
 | `user_deactivated` | 403 | Account deactivated by an Admin |
+| `mfa_required` | 403 | Admin request whose token does not show multi-factor sign-in (`amr` claim) |
 | `not_allowed` | 403 | Role may not perform the action |
 | `not_found` | 404 | Missing or not visible |
+| `method_not_allowed` | 405 | HTTP method not supported on this path |
 | `duplicate` | 409 | Unique constraint (e.g. employee email) |
 | `version_conflict` | 409 | Optimistic lock mismatch |
 | `approval_already_decided` | 409 | Second decision on an approval |
@@ -61,6 +64,7 @@ All errors use RFC 9457 problem details with these members:
 | `self_change_not_allowed` | 422 | Admin tried to change their own role or deactivate themselves |
 | `last_admin` | 422 | Change would leave no active Admin |
 | `employee_already_linked` | 409 | Employee is already linked to another user |
+| `wrong_status` | 409 | The record's status does not allow this action (e.g. reactivating a user who is not deactivated) |
 | `rate_limited` | 429 | Per-user rate limit |
 | `budget_exceeded` | 429 | Token or cost budget reached |
 | `dependency_unavailable` | 503 | Model, OCR or registry down after retries |
