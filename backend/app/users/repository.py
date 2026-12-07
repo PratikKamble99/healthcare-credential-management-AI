@@ -7,6 +7,8 @@ from typing import Any
 from sqlalchemy import Row, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.paging import like_pattern
+
 _COLUMNS = "id, email, display_name, role, status, employee_id, last_login_at, version"
 
 _GET = text(f"SELECT {_COLUMNS}, idp_subject FROM users WHERE id = :id FOR UPDATE")  # noqa: S608
@@ -49,12 +51,8 @@ async def list_page(
     after: tuple[datetime, uuid.UUID] | None,
     limit: int,
 ) -> list[Row[Any]]:
-    pattern = None
-    if q:
-        escaped = q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{escaped}%"
     params = {
-        "role": role, "status": status, "q": pattern, "limit": limit,
+        "role": role, "status": status, "q": like_pattern(q), "limit": limit,
         "after_at": after[0] if after else None, "after_id": after[1] if after else None,
     }  # fmt: skip
     return list((await session.execute(_LIST, params)).all())

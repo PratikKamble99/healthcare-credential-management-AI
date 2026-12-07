@@ -48,7 +48,7 @@ Verify healthcare staff licenses and documents with an AI pipeline, keep people 
 1. Copy `.env.example` to `.env` and fill in the values marked `REQUIRED`. Leave real secrets out of version control.
 2. Run `make setup` to install backend and frontend dependencies.
 3. Run `make dev`. This starts PostgreSQL with pgvector and a local identity provider in Docker, then the API, the worker and the frontend.
-4. In another terminal, run `make migrate` and then `make seed` to load the synthetic demo organization and users.
+4. In another terminal, run `make migrate` and then `make seed` to load the synthetic demo organization and users. If `make migrate` fails at revision `0010` on a database seeded before it (the demo nurse links to an employee that did not exist yet), reset the local database with `docker compose down -v`, then start again from step 3.
 5. Open the frontend URL shown by `make dev` and sign in with one of the seeded users (listed in `scripts/seed/README.md`). The seed includes an Admin, who can add further users from the Admin screen.
 
 In a brand-new environment with no users, set `BOOTSTRAP_ADMIN_EMAIL` (and `BOOTSTRAP_ORG_NAME` if no organization exists yet), run `make migrate`, then `make bootstrap-admin` to create the first Admin. It refuses to run if an Admin already exists. The Admin becomes active on their first sign-in with that email.

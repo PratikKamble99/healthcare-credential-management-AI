@@ -36,6 +36,8 @@ Versions below were the latest stable releases on the package registries on **20
 | HTTP client | httpx | 0.28.x | Registry adapters; async, timeouts |
 | Retries | tenacity | 9.2.x | Backoff for adapters (LLM gateway has its own policy) |
 | JWT and JWKS | PyJWT | 2.15.x | OIDC token validation |
+| Multipart uploads | python-multipart | 0.0.x | FastAPI form parsing for document uploads |
+| Field encryption | cryptography | 50.0.x | AES-256-GCM for `_enc` columns (`app/core/crypto.py`); already installed with PyJWT's crypto extra |
 | Logging | structlog | 26.1.x | Structured JSON logs with masking processors |
 | Tracing | OpenTelemetry SDK | 1.45.x | Spans for requests, nodes, tools and model calls |
 | Trace export | opentelemetry-exporter-otlp-proto-http | 1.45.x | OTLP over HTTP, only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set; request spans come from our own middleware (no auto-instrumentation) |
@@ -80,6 +82,7 @@ Versions below were the latest stable releases on the package registries on **20
 | Server state | TanStack Query | 5.108.x |
 | Forms | React Hook Form + Zod | 7.92.x / 4.6.x |
 | API client | openapi-typescript + openapi-fetch | 7.13.x / 0.17.x |
+| OIDC sign-in (code flow + PKCE, tokens in memory) | oidc-client-ts | 3.5.x |
 | Styling | Tailwind CSS | 4.3.x |
 | Accessible primitives | Radix UI | latest per component |
 | Document viewer | pdf.js (pdfjs-dist) | 6.5.x |
@@ -90,7 +93,7 @@ Versions below were the latest stable releases on the package registries on **20
 
 | Purpose | Choice | Version |
 | --- | --- | --- |
-| Unit and component tests | Vitest + Testing Library | 5.1.x / 16.3.x |
+| Unit and component tests | Vitest + Testing Library (`@testing-library/react` + `/dom`) + jsdom | 5.1.x / 16.3.x + 10.4.x / 31.0.x |
 | API mocking | MSW | 3.0.x |
 | End-to-end tests | Playwright | 1.65.x |
 | Lint | ESLint | 10.x |
@@ -104,6 +107,7 @@ Versions below were the latest stable releases on the package registries on **20
 | --- | --- |
 | PostgreSQL with pgvector (Docker, `pgvector/pgvector:0.8.7-pg17-trixie`) | Database, job queue, checkpoints |
 | Keycloak (Docker, `quay.io/keycloak/keycloak:26.8.2`) | Local OIDC identity provider with seeded users per role |
+| ClamAV (Docker, `clamav/clamav:1.4.3`, optional profile `clamav`) | Malware scan of uploads (`MALWARE_SCANNER=clamav`); the API talks to clamd over TCP with the standard library. Production runs the same clamd as a separate service |
 | Local file storage | Document storage in development |
 
 ## Things deliberately not used

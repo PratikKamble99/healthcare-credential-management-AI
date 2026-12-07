@@ -1,6 +1,7 @@
 """`make seed`: synthetic demo data for local development (AUTH.md §1.6).
 
-Creates a demo organization and one invited user per role, with the emails of the
+Creates a demo organization, the required credentials of its job roles, the demo nurse's
+employee record, and one invited user per role, with the emails of the
 Keycloak accounts in docker/keycloak/hc-credentials-realm.json. Each becomes active on
 first sign-in, exactly like production; there is no login bypass.
 
@@ -39,6 +40,13 @@ USERS = [
     (uuid.UUID("00000000-0000-4000-8000-00000000de13"), "admin@example.com", "Demo Admin",
      "admin"),
 ]  # fmt: skip
+# (job role, credential type, registry check): what each demo job role must hold.
+REQUIRED_CREDENTIALS = [
+    ("Registered Nurse", "rn_license", True),
+    ("Registered Nurse", "bls_certification", False),
+    ("Licensed Practical Nurse", "lpn_license", True),
+    ("Licensed Practical Nurse", "bls_certification", False),
+]
 INVITE_DAYS = 365  # long-lived: local sign-in should not expire between sessions
 
 
@@ -90,6 +98,24 @@ def _insert(conn: Connection) -> int:
         ),
         {"id": ORG_ID},
     )
+    conn.execute(
+        text(
+            "INSERT INTO employees (id, org_id, first_name, last_name, email, job_role, status)"
+            " VALUES (:id, :org_id, 'Demo', 'Nurse', 'nurse@example.com', 'Registered Nurse',"
+            " 'active') ON CONFLICT DO NOTHING"
+        ),
+        {"id": NURSE_EMPLOYEE_ID, "org_id": ORG_ID},
+    )
+    for job_role, credential_type, registry_check in REQUIRED_CREDENTIALS:
+        conn.execute(
+            text(
+                "INSERT INTO required_credentials (org_id, job_role, credential_type,"
+                " registry_check) VALUES (:org_id, :job_role, :credential_type, :registry_check)"
+                " ON CONFLICT DO NOTHING"
+            ),
+            {"org_id": ORG_ID, "job_role": job_role, "credential_type": credential_type,
+             "registry_check": registry_check},
+        )  # fmt: skip
     added = 0
     for user_id, email, name, role in USERS:
         inserted = conn.execute(

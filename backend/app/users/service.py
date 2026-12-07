@@ -10,7 +10,6 @@ Every change runs in one transaction with its audit rows. Rules:
   deactivation reason.
 """
 
-import base64
 import uuid
 from datetime import datetime
 from typing import Any
@@ -26,6 +25,7 @@ from app.core import outbox
 from app.core.db import Database
 from app.core.errors import AppError, ErrorCode
 from app.core.idempotency import IdempotentRequest, Stored
+from app.core.paging import decode_cursor, encode_cursor
 from app.identity.domain import Principal
 from app.users import repository
 from app.users.schemas import (
@@ -39,10 +39,12 @@ from app.users.schemas import (
 )
 
 ADMIN_GRANTED = "notifications.admin_granted"
-_CONSTRAINT_ERRORS = {
-    "uq_users_org_email": ErrorCode.DUPLICATE,
-    "uq_users_employee_id": ErrorCode.EMPLOYEE_ALREADY_LINKED,
-    "ck_users_nurse_has_employee": ErrorCode.VALIDATION_FAILED,
+_CONSTRAINT_ERRORS: dict[str, tuple[ErrorCode, str | None]] = {
+    "uq_users_org_email": (ErrorCode.DUPLICATE, None),
+    "uq_users_employee_id": (ErrorCode.EMPLOYEE_ALREADY_LINKED, None),
+    "ck_users_nurse_has_employee": (ErrorCode.VALIDATION_FAILED, None),
+    # Missing, or in another org: the FK is on (org_id, employee_id).
+    "fk_users_employee": (ErrorCode.VALIDATION_FAILED, "The employee does not exist."),
 }
 
 
@@ -68,25 +70,13 @@ async def _keep_an_admin(session: AsyncSession, leaving: uuid.UUID) -> None:
 
 def _constraint_error(exc: IntegrityError) -> AppError:
     name = getattr(getattr(exc.orig, "diag", None), "constraint_name", None)
-    code = _CONSTRAINT_ERRORS.get(name or "")
-    if code is None:
+    known = _CONSTRAINT_ERRORS.get(name or "")
+    if known is None:
         raise exc
-    return AppError(code)
+    return AppError(*known)
 
 
 # --- Reads -----------------------------------------------------------------------------
-
-
-def _encode_cursor(at: datetime, user_id: uuid.UUID) -> str:
-    return base64.urlsafe_b64encode(f"{at.isoformat()}|{user_id}".encode()).decode()
-
-
-def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
-    try:
-        at, user_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
-        return datetime.fromisoformat(at), uuid.UUID(user_id)
-    except ValueError:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "The cursor is not valid.") from None
 
 
 async def list_users(
@@ -99,14 +89,14 @@ async def list_users(
     limit: int,
     cursor: str | None,
 ) -> UserPage:
-    after = _decode_cursor(cursor) if cursor else None
+    after = decode_cursor(cursor) if cursor else None
     async with db.unit_of_work(principal.rls()) as session:
         rows = await repository.list_page(
             session, role=role, status=status, q=q, after=after, limit=limit + 1
         )
     page, more = ro
     ws[:limit], len(rows) > limit
-    next_cursor = _encode_cursor(page[-1].created_at, page[-1].id) if more else None
+    next_cursor = encode_cursor(page[-1].created_at, page[-1].id) if more else None
     return UserPage(items=[_user(row) for row in page], next_cursor=next_cursor)
 
 

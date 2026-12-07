@@ -35,6 +35,17 @@ def alembic(container: PostgresContainer, action: str, revision: str) -> None:
     getattr(command, action)(config, revision)
 
 
+def insert_employee(
+    conn: psycopg.Connection[Any], employee_id: uuid.UUID, org_id: uuid.UUID
+) -> None:
+    """A synthetic employee (users and documents link to employees by FK)."""
+    conn.execute(
+        "INSERT INTO employees (id, org_id, first_name, last_name, email, job_role)"
+        " VALUES (%s, %s, 'Synthetic', 'Employee', %s, 'Registered Nurse')",
+        (employee_id, org_id, f"e{employee_id.hex}@example.com"),
+    )
+
+
 # --- Separate, brand-new databases in the same container (operator commands) -----------
 
 

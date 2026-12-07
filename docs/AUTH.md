@@ -106,9 +106,13 @@ Every protected operation has a named action. The single `authz` policy decides 
 | `employee.create`, `employee.update` | Yes | No | No | No |
 | `employee.read` | Org | Own | Org | No |
 | `employee.directory` (name, job role, department only) | No | No | No | Org |
+| `required_credentials.read` (`GET /v1/job-roles`, `GET /v1/job-roles/{job_role}/required-credentials`) | Org | No | Org | No |
+| `required_credentials.manage` | No | No | Org | No |
+| `credential.read_own` (`GET /v1/me/credentials`) | No | Own | No | No |
 | `document.upload` | Org | No | No | No |
 | `document.preview` | Org | Own | Org | No |
 | `verification.read` | Org | Own | Org | No |
+| `approval.read` (review queue and items; also gates the decision route) | Yes | No | Yes | No |
 | `approval.decide.low_confidence` | Yes | No | No | No |
 | `approval.decide.failed_verification` | No | No | Yes | No |
 | `approval.decide.report_signoff` | No | No | Yes | No |

@@ -51,7 +51,7 @@ Coverage is a floor, not the goal. Permission and failure paths matter more than
 
 ### Verification
 - Valid license, registry match → `pass`.
-- Expired license → `fail` with `not_expired`.
+- Expired license → `fail` with the `expiry` check.
 - Expiring in 30 days → warning → `needs_review`.
 - Credential type not required for the job role → warning only.
 - Holder name mismatch → `fail`.

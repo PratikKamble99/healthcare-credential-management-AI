@@ -3,6 +3,7 @@ import re
 import pytest
 
 from app.core.config import REPO_ROOT, Settings, SettingsError, load_settings
+from tests.conftest import TEST_FIELD_KEY, TEST_HASH_KEY
 
 # Synthetic values only.
 SECRET_DB_URL = "postgresql+psycopg://app_rw:s3cret-test-pw@localhost:5432/hc_credentials"
@@ -12,7 +13,8 @@ REQUIRED = {
     "OIDC_ISSUER_URL": "http://localhost:8080/realms/test",
     "OIDC_AUDIENCE": "test-api",
     "OIDC_CLIENT_ID": "test-web",
-    "FIELD_ENCRYPTION_LOCAL_KEY": "test-key",
+    "FIELD_ENCRYPTION_LOCAL_KEY": TEST_FIELD_KEY,
+    "FIELD_HASH_KEY": TEST_HASH_KEY,
 }
 # Keys in .env.example that the API deliberately does not read.
 NOT_READ_BY_API = re.compile(r"^(VITE_|POSTGRES_|DB_[A-Z_]+_PASSWORD$|KEYCLOAK_)")
@@ -45,8 +47,10 @@ def test_loads_with_only_required_values() -> None:
 
 
 @pytest.mark.parametrize(
-    "missing", ["APP_ENV", "DATABASE_URL", "OIDC_ISSUER_URL", "OIDC_AUDIENCE", "OIDC_CLIENT_ID"]
-)
+    "missing",
+    ["APP_ENV", "DATABASE_URL", "OIDC_ISSUER_URL", "OIDC_AUDIENCE", "OIDC_CLIENT_ID",
+     "FIELD_HASH_KEY"],
+)  # fmt: skip
 def test_missing_required_setting_fails_fast_with_its_name(
     clean_env: pytest.MonkeyPatch, missing: str
 ) -> None:
@@ -115,6 +119,9 @@ def test_local_encryption_key_is_required_by_default(clean_env: pytest.MonkeyPat
         ("DATABASE_POOL_SIZE", "0"),
         ("APP_ENV", "prod"),
         ("EXPIRY_ALERT_DAYS", "60,soon"),
+        ("FIELD_ENCRYPTION_LOCAL_KEY", "test-key"),  # not base64
+        ("FIELD_ENCRYPTION_LOCAL_KEY", "c2hvcnQ="),  # base64, but 5 bytes, not 32
+        ("FIELD_HASH_KEY", "c2hvcnQ="),
     ],
 )
 def test_invalid_value_is_rejected(clean_env: pytest.MonkeyPatch, key: str, value: str) -> None:
@@ -155,6 +162,8 @@ PRODUCTION_SAFE = {
     "STORAGE_BACKEND": "s3",
     "S3_DOCUMENTS_BUCKET": "test-bucket",
     "S3_KMS_KEY_ID": "test-kms-key",
+    "MALWARE_SCANNER": "clamav",
+    "CLAMAV_HOST": "clamav.invalid",
     "FIELD_ENCRYPTION_BACKEND": "kms",
     "FIELD_ENCRYPTION_KMS_KEY_ID": "test-kms-key",
     "EMAIL_BACKEND": "ses",
@@ -183,6 +192,7 @@ def test_production_with_real_adapters_loads(production_env: pytest.MonkeyPatch)
         ("OCR_PROVIDER", "local"),
         ("REGISTRY_MODE", "fake"),
         ("STORAGE_BACKEND", "local"),
+        ("MALWARE_SCANNER", "none"),
         ("FIELD_ENCRYPTION_BACKEND", "local"),
         ("PII_DETECTOR", "regex"),
         ("EMAIL_BACKEND", "console"),
@@ -234,10 +244,11 @@ def test_debug_logging_is_allowed_locally(clean_env: pytest.MonkeyPatch) -> None
     assert load().log_level == "DEBUG"
 
 
-def test_env_example_is_valid_once_the_local_key_is_set(clean_env: pytest.MonkeyPatch) -> None:
+def test_env_example_is_valid_once_the_keys_are_set(clean_env: pytest.MonkeyPatch) -> None:
     for key in REQUIRED:
         clean_env.delenv(key)
-    clean_env.setenv("FIELD_ENCRYPTION_LOCAL_KEY", "test-key")
+    clean_env.setenv("FIELD_ENCRYPTION_LOCAL_KEY", TEST_FIELD_KEY)
+    clean_env.setenv("FIELD_HASH_KEY", TEST_HASH_KEY)
 
     settings = load_settings(_env_file=REPO_ROOT / ".env.example")
 

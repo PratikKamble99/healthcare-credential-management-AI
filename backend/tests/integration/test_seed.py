@@ -13,7 +13,14 @@ from testcontainers.community.postgres import PostgresContainer
 from app.core.config import REPO_ROOT, Settings
 from app.identity.tokens import TokenVerifier
 from app.main import create_app
-from app.seed import ORG_ID, USERS, SeedRefusedError, load_seed_settings, seed
+from app.seed import (
+    ORG_ID,
+    REQUIRED_CREDENTIALS,
+    USERS,
+    SeedRefusedError,
+    load_seed_settings,
+    seed,
+)
 from tests.fakes.idp import FakeIdp
 from tests.integration.pg import APP_LOGIN, MIGRATOR_LOGIN, db_url
 from tests.integration.pg import db_rows as rows
@@ -35,6 +42,15 @@ def test_seed_creates_one_invited_user_per_role_and_is_safe_to_rerun(
         (role, "invited", ORG_ID) for role in ("admin", "compliance_officer", "hr", "nurse")
     ]
     assert rows(postgres, fresh_db, "SELECT count(*) FROM audit_log") == [(4,)]
+    # The demo nurse's employee exists (the users FK requires it), once.
+    assert rows(
+        postgres, fresh_db,
+        "SELECT u.employee_id = e.id FROM users u JOIN employees e ON e.org_id = u.org_id"
+        " WHERE u.role = 'nurse'",
+    ) == [(True,)]  # fmt: skip
+    assert rows(postgres, fresh_db, "SELECT count(*) FROM required_credentials") == [
+        (len(REQUIRED_CREDENTIALS),)
+    ]
 
 
 @pytest.mark.parametrize("app_env", ["staging", "production"])

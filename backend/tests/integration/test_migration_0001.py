@@ -13,6 +13,7 @@ from testcontainers.community.postgres import PostgresContainer
 
 from app.core.config import Settings
 from app.core.db import Database, RlsContext
+from tests.integration.pg import insert_employee
 
 pytestmark = pytest.mark.asyncio
 
@@ -47,6 +48,7 @@ def seeded(migrated: PostgresContainer) -> PostgresContainer:
             " (%s, 'Org A', 'UTC'), (%s, 'Org B', 'UTC')",
             (ORG_A, ORG_B),
         )
+        insert_employee(conn, EMPLOYEE_A, ORG_A)
         for user_id, org, role, employee in (
             (ADMIN_A, ORG_A, "admin", None),
             (HR_A, ORG_A, "hr", None),

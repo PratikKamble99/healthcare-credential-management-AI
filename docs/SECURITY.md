@@ -30,15 +30,15 @@ This system processes protected health information (PHI) and personal informatio
 ### Encryption
 - TLS for all traffic.
 - Database and document storage encrypted at rest.
-- Field-level encryption for license numbers, phone numbers and corrected values (`_enc` columns), with a keyed hash for lookups.
+- Field-level encryption for license numbers, phone numbers and corrected values (`_enc` columns), with a keyed hash for lookups. `app/core/crypto.py`: AES-256-GCM, each value bound to its org, row and column (so a copied value does not decrypt elsewhere); a failed decrypt raises. `FIELD_ENCRYPTION_LOCAL_KEY` is base64 of 32 random bytes (`make gen-key`), checked at startup. Production uses `FIELD_ENCRYPTION_BACKEND=kms`: envelope encryption with AWS KMS data keys (ADR-028); the process does not start if KMS is unreachable. Rotation: KMS automatic key rotation, and `make reencrypt-fields` to move values to the current key (keep the old key configured until it has run). The keyed hash (`license_hash()`) is HMAC-SHA256 with its own secret `FIELD_HASH_KEY` (base64 of 32 random bytes; from the secret store outside local) over org ID, issuing state and license number, so hashes never match across orgs. Changing that key needs the hashes recomputed (T4.8a).
 - Keys never in code or the repository; loaded from the configured key backend.
 
 ### Uploads
-- Allow-list of content types checked by file signature, not extension or client header.
-- Size limit (`UPLOAD_MAX_BYTES`).
+- Allow-list of content types checked by file signature, not extension or client header (`documents/checks.py`: PDF, PNG, JPEG, further limited by `UPLOAD_ALLOWED_TYPES`).
+- Size limit (`UPLOAD_MAX_BYTES`): bodies whose Content-Length is over the limit (plus form overhead) are refused before parsing; requests without Content-Length are refused; the file itself is read to at most the limit.
 - Files stored under random keys, never under user-provided names or paths.
 - PDFs are parsed in a constrained way: no scripts, embedded files or external links followed.
-- A malware-scan hook runs before a file is processed; the default implementation must be configured before the pilot.
+- A malware-scan hook (`MalwareScanner`) runs before a file is stored; a flagged file gets `file_rejected`. `MALWARE_SCANNER=clamav` sends the file to ClamAV's clamd (`CLAMAV_HOST`, `CLAMAV_PORT`) and waits for its answer before storing. If clamd is down, slow (`CLAMAV_TIMEOUT_SECONDS`) or answers anything unexpected, the upload is refused with 503 `dependency_unavailable`, never stored unscanned. `MALWARE_SCANNER=none` (every file passes) is for development and tests and refuses to start when `APP_ENV=production`.
 - Previews are served only through the API with authorization and an audit event. No public or long-lived storage links.
 
 ### LLM and agent safety

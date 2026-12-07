@@ -50,17 +50,27 @@ Role abbreviations: **HR**, **N** (Nurse), **CO** (Compliance Officer), **AD** (
 | Method and path | Roles | Request | Response | Notable errors |
 | --- | --- | --- | --- | --- |
 | `POST /v1/employees` ⓘ | HR | `{ first_name, last_name, email, phone?, job_role, department?, hire_date?, npi? }` | `201 { id, status: "onboarding", version }` | 409 duplicate email, 422 |
-| `GET /v1/employees` | HR, CO | Query: `status?, job_role?, department?, q?, limit, cursor` | `200 { items: [{ id, name, job_role, department, status, compliance_status }], next_cursor }` | — |
+| `GET /v1/employees` | HR, CO (N: own record only) | Query: `status?, job_role?, department?, q?, limit, cursor` | `200 { items: [{ id, name, job_role, department, status, compliance_status }], next_cursor }` | — |
 | `GET /v1/employees/{id}` | HR, CO, N (own) | — | `200 { employee, credentials[], missing_credentials[] }` | 404 |
-| `PATCH /v1/employees/{id}` | HR | Changed fields + `version` | `200 { employee }` | 409 version, 422 |
-| `GET /v1/me/credentials` | N | — | `200 { items: [{ credential_id, credential_type, issuing_state, expiry_date, status, days_to_expiry }] }` | — |
-| `GET /v1/job-roles/{job_role}/required-credentials` | HR, CO | — | `200 { items: [credential_type] }` | 404 |
+| `PATCH /v1/employees/{id}` | HR | Changed fields (including `status`) + `version` | `200 { employee }` | 409 `version_conflict` or `duplicate` email, 422 |
+
+Notes:
+- `employee` is `{ id, first_name, last_name, email, phone, job_role, department, npi, hire_date, status, version }`. Status is `onboarding`, `active` or `inactive`. `npi` is 10 digits. Required fields (`first_name`, `last_name`, `email`, `job_role`, `status`) cannot be cleared with `null`; optional ones can.
+- `q` matches the full name or email. Results are oldest first (keyset paging, like users).
+- `credentials` items have the same fields and order as `GET /v1/me/credentials`.
+- `missing_credentials` lists the credential types required for the employee's job role (`required_credentials`) that they do not hold, sorted. Held means `verified` and not past its expiry date; pending, failed, rejected, expired and past-expiry credentials are still missing. `compliance_status` is `null` until M4.
+- The phone number is stored encrypted (SECURITY.md §Encryption). Audit events `employee.create` and `employee.update` record a field count only.
+| `GET /v1/me/credentials` | N | — | `200 { items: [{ credential_id, credential_type, issuing_state, expiry_date, status, days_to_expiry }] }`: every credential of the caller's linked employee, whatever its status, soonest expiry first (none last). `days_to_expiry` counts from today in the org's time zone (negative once past, `null` without an expiry date) | — |
+| `PUT /v1/job-roles/{job_role}/required-credentials` | CO | `{ items: [{ credential_type, registry_check? }] }` (whole list; `[]` removes all; `credential_type` matches `[a-z0-9_]{1,64}`, each once, at most 50) | `200 { items: [{ credential_type, registry_check }] }` (sorted by type). Audited as `required_credentials.update` with old and new types | 422 |
+| `GET /v1/job-roles/{job_role}/required-credentials` | HR, CO | — | `200 { items: [{ credential_type, registry_check }] }` (sorted by type; the same shape PUT takes, so an edit keeps the registry flags) | 404 when the org requires nothing for that job role |
+| `GET /v1/job-roles` | HR, CO | — | `200 { items: [{ job_role, requirement_count }] }`: every job role in the org, held by an employee or given requirements, sorted by name | — |
 
 ## 4. Documents and verification
 
 | Method and path | Roles | Request | Response | Notable errors |
 | --- | --- | --- | --- | --- |
-| `POST /v1/employees/{id}/documents` ⓘ | HR | Multipart: `file`, `doc_type` | `202 { document_id, run_id, status: "queued" }` | 404 employee, 413, 415, 409 same file already verified |
+| `POST /v1/employees/{id}/documents` ⓘ | HR | Multipart: `file`, `doc_type` (`[a-z0-9_]{1,64}`) | `202 { document_id, run_id, status: "queued" }` (until M4: `run_id: null, status: "stored"`) | 404 employee, 413, 415, 422 `file_rejected`, 503 malware scanner unavailable, 409 same file already verified (M4) |
+| `GET /v1/documents/{id}/preview` | HR, CO, N (own) | — | `200` the file itself (`application/pdf`, `image/png` or `image/jpeg`); headers `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, `Content-Disposition: inline; filename="document.<ext>"`. Audited as `document.preview` | 404, 503 |
 | `GET /v1/documents/{id}/file` | HR, CO, N (own) | — | File stream, `Content-Disposition: inline`; audit-logged | 404 |
 | `GET /v1/verification-runs` | HR, CO | Query: `status?, verdict?, employee_id?, limit, cursor` | `200 { items: [{ run_id, employee_id, credential_type, status, verdict, started_at }], next_cursor }` | — |
 | `GET /v1/verification-runs/{run_id}` | HR, CO, N (own) | — | `200 { run_id, status, verdict, summary, extraction, checks: [{ check_name, source, result, detail }], pending_approval_id?, graph_version }` | 404 |
@@ -86,6 +96,12 @@ Verdicts: `pass`, `fail`, `needs_review`, `rejected`.
 | `GET /v1/approvals` | HR, CO (only items for their role) | Query: `status=pending`, `kind?`, `limit`, `cursor` | `200 { items: [{ id, kind, subject: { run_id or report_id, employee_name }, created_at, expires_at }], next_cursor }` | — |
 | `GET /v1/approvals/{id}` | Approval's required role | — | `200 { id, kind, status, allowed_actions[], document_id?, extraction?, field_confidence?, low_fields?, ocr_boxes?, checks?, registry_result?, report_id? }` | 404 |
 | `POST /v1/approvals/{id}/decision` ⓘ | Approval's required role | `{ action, edits?: { field: value }, comment? }` | `200 { approval_status, subject_status }` | 403 wrong role, 409 already decided, 422 action not allowed or missing comment |
+
+Notes:
+- All three routes need `approval.read` (HR, CO); deciding also needs the kind's `approval.decide.*` action. Items for another role or org are 404. Chat confirmations are not listed or decided here (chat flow, T5.8).
+- List: `status` defaults to `pending` (any approval status may be asked for), `kind` is a review kind; oldest first, keyset paging. `report_id` is `null` until compliance reports exist (M8).
+- Detail: `document_id` and `checks` come from the item's verification run; `extraction`, `field_confidence`, `low_fields`, `ocr_boxes` and `registry_result` are shown when the pausing graph stored them on the item.
+- Decision: `action` must be one of the item's `allowed_actions` (else 422 `action_not_allowed`); `comment` per the table below (else 422 `comment_required`); `edits` only with `edit`, keyed by extracted field names (`credential_type`, `license_number`, `issuing_state`, `holder_name`, `issue_date`, `expiry_date`). The item becomes `rejected` (reject), `edited` (edit) or `approved` (every other action; the exact action is kept). Only a `pending`, unexpired item can be decided: otherwise 409 `approval_already_decided`. Edited values are stored encrypted. `subject_status` is the run's status. Audited as `approval.decide` (kind, action, edited field count). Resuming the paused graph follows the decision (T5.3).
 
 Actions by kind:
 
@@ -151,13 +167,13 @@ Report statuses: `drafting`, `pending_signoff`, `signed`, `rejected`, `failed_sy
 | Method and path | Roles | Request | Response | Notable errors |
 | --- | --- | --- | --- | --- |
 | `GET /v1/admin/users` | AD | Query: `role?, status?, q?, limit, cursor` | `200 { items: [{ id, email, display_name, role, status, employee_id?, last_login_at }], next_cursor }` | — |
-| `POST /v1/admin/users` ⓘ | AD | `{ email, display_name, role, employee_id? }` (`employee_id` required when `role` is `nurse`) | `201 { id, status: "invited", invite_expires_at }` | 409 `duplicate` or `employee_already_linked`, 422 |
+| `POST /v1/admin/users` ⓘ | AD | `{ email, display_name, role, employee_id? }` (`employee_id` required when `role` is `nurse`) | `201 { id, status: "invited", invite_expires_at }` | 409 `duplicate` or `employee_already_linked`, 422 (including an employee that does not exist in the org) |
 | `GET /v1/admin/users/{id}` | AD | — | `200 { user, history: [{ action, old_value, new_value, actor_id, at }] }` | 404 |
-| `PATCH /v1/admin/users/{id}` | AD | `{ role?, display_name?, employee_id?, version }` | `200 { user }` | 409 `version_conflict` or `employee_already_linked`, 422 `self_change_not_allowed` or `last_admin` |
+| `PATCH /v1/admin/users/{id}` | AD | `{ role?, display_name?, employee_id?, version }` | `200 { user }` | 409 `version_conflict` or `employee_already_linked`, 422 `self_change_not_allowed`, `last_admin`, or an employee that does not exist in the org |
 | `POST /v1/admin/users/{id}/deactivate` ⓘ | AD | `{ reason }` | `200 { status: "deactivated" }` | 422 `self_change_not_allowed` or `last_admin` |
 | `POST /v1/admin/users/{id}/reactivate` ⓘ | AD | — | `200 { status: "active" or "invited" }` | 409 `wrong_status` (not deactivated) |
 | `POST /v1/admin/users/{id}/resend-invite` | AD | — | `200 { invite_expires_at }` | 409 `wrong_status` (not invited or expired) |
-| `GET /v1/admin/employee-directory` | AD | Query: `q`, `unlinked_only?` | `200 { items: [{ employee_id, name, job_role, department, linked_user_id? }] }` | — |
+| `GET /v1/admin/employee-directory` | AD | Query: `q` (required; matches the name only), `unlinked_only?` | `200 { items: [{ employee_id, name, job_role, department, linked_user_id? }] }` (at most 25, sorted by name; audited as `employee.directory`) | 422 without `q` |
 
 User statuses: `invited`, `active`, `expired`, `deactivated`.
 

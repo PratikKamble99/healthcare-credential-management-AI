@@ -52,6 +52,12 @@ def capture_logs() -> Callable[[], LogReader]:
     return start
 
 
+# Synthetic field-encryption key: base64 of the 32 bytes b"synthetic-test-key-32-bytes-long".
+TEST_FIELD_KEY = "c3ludGhldGljLXRlc3Qta2V5LTMyLWJ5dGVzLWxvbmc="
+# Synthetic hash key: base64 of b"synthetic-test-hash-key-32-bytes".
+TEST_HASH_KEY = "c3ludGhldGljLXRlc3QtaGFzaC1rZXktMzItYnl0ZXM="
+
+
 def make_settings() -> Settings:
     """Valid test settings, independent of the developer's .env. Synthetic values only."""
     return load_settings(
@@ -61,7 +67,8 @@ def make_settings() -> Settings:
         oidc_issuer_url="http://localhost:8080/realms/test",
         oidc_audience="test-api",
         oidc_client_id="test-web",
-        field_encryption_local_key="test-key",
+        field_encryption_local_key=TEST_FIELD_KEY,
+        field_hash_key=TEST_HASH_KEY,
     )
 
 

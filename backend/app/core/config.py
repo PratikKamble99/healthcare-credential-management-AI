@@ -5,6 +5,7 @@ Every field here has a matching key in `.env.example` (a unit test enforces it).
 echoes their values, because values include passwords and keys.
 """
 
+import base64
 from pathlib import Path
 from typing import Annotated, Literal, Self
 from zoneinfo import ZoneInfo
@@ -28,6 +29,7 @@ JwtAlgorithm = Literal[
 _REQUIRED_WHEN: tuple[tuple[str, object, str], ...] = (
     ("storage_backend", "s3", "s3_documents_bucket"),
     ("storage_backend", "s3", "s3_kms_key_id"),
+    ("malware_scanner", "clamav", "clamav_host"),
     ("field_encryption_backend", "local", "field_encryption_local_key"),
     ("field_encryption_backend", "kms", "field_encryption_kms_key_id"),
     ("llm_provider", "anthropic", "anthropic_api_key"),
@@ -50,6 +52,7 @@ _FORBIDDEN_IN_PRODUCTION: tuple[tuple[str, object], ...] = (
     ("ocr_provider", "local"),
     ("registry_mode", "fake"),
     ("storage_backend", "local"),
+    ("malware_scanner", "none"),
     ("field_encryption_backend", "local"),
     ("pii_detector", "regex"),
     ("email_backend", "console"),
@@ -114,11 +117,17 @@ class Settings(BaseSettings):
     s3_kms_key_id: str | None = None
     upload_max_bytes: PositiveInt = 10_485_760
     upload_allowed_types: CommaList = ["application/pdf", "image/png", "image/jpeg"]
+    # `none` refuses to start when APP_ENV=production (SECURITY.md §Uploads).
+    malware_scanner: Literal["none", "clamav"] = "none"
+    clamav_host: str | None = None
+    clamav_port: PositiveInt = 3310
+    clamav_timeout_seconds: PositiveInt = 30
 
     # Field-level encryption
     field_encryption_backend: Literal["local", "kms"] = "local"
     field_encryption_local_key: SecretStr | None = None
     field_encryption_kms_key_id: str | None = None
+    field_hash_key: SecretStr  # keyed hash for `_hash` lookup columns (crypto.lookup_hash)
 
     # LLM and embeddings
     llm_provider: Literal["fake", "bedrock", "anthropic"] = "fake"
@@ -181,6 +190,18 @@ class Settings(BaseSettings):
     def _split_commas(cls, value: object) -> object:
         if isinstance(value, str):
             return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("field_encryption_local_key", "field_hash_key")
+    @classmethod
+    def _require_256_bit_key(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is not None:
+            try:
+                size = len(base64.b64decode(value.get_secret_value(), validate=True))
+            except ValueError:
+                size = 0
+            if size != 32:
+                raise ValueError("must be base64 of 32 random bytes (make gen-key)")
         return value
 
     @field_validator("database_url", "database_migration_url")

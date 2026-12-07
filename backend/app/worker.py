@@ -14,6 +14,7 @@ from app.core.jobs import RETRY, ProcrastinateQueue, job_app
 from app.core.logging import configure_logging
 from app.core.outbox import run_dispatcher
 from app.notifications import jobs as _notification_jobs  # noqa: F401  # registers jobs
+from app.registries import oig as _oig  # noqa: F401  # registers the weekly list refresh
 
 
 async def run(settings: Settings) -> None:
@@ -33,7 +34,7 @@ async def run(settings: Settings) -> None:
         with job_app.replace_connector(connector):
             async with job_app.open_async():
                 # Stops gracefully on SIGINT/SIGTERM (Procrastinate's signal handlers).
-                await job_app.run_worker_async(additional_context={"db": db})
+                await job_app.run_worker_async(additional_context={"db": db, "settings": settings})
     finally:
         dispatcher.cancel()
         await db.dispose()

@@ -15,6 +15,7 @@ This is the TESTING.md "User administration and sign-in" suite. Bullet → test:
 - nurse without employee → 422, linked employee → 409: test_invalid_invites_are_refused,
   test_duplicate_email_and_linked_employee_are_conflicts,
   test_linking_a_linked_employee_conflicts_and_a_nurse_needs_one
+- employee missing or in another org → 422: test_linking_an_employee_outside_the_org_is_refused
 - granting Admin notifies each other Admin once: test_granting_admin_writes_...,
   test_admin_granted_job_tells_every_other_active_admin
 - every action audited with old and new values:
@@ -51,7 +52,7 @@ from app.users import service
 from app.users.schemas import DeactivateRequest, UpdateRequest
 from tests.conftest import LogReader
 from tests.fakes.idp import FakeIdp
-from tests.integration.pg import APP_LOGIN, url_for
+from tests.integration.pg import APP_LOGIN, insert_employee, url_for
 
 ORG, OTHER_ORG = uuid.uuid4(), uuid.uuid4()
 ADMIN, ADMIN_2, HR, OUTSIDER = (uuid.uuid4() for _ in range(4))
@@ -92,6 +93,19 @@ def seeded(migrated: PostgresContainer) -> PostgresContainer:
         add_user(migrated, user_id, role)
     add_user(migrated, OUTSIDER, "hr", org=OTHER_ORG)
     return migrated
+
+
+@pytest.fixture
+def employee(seeded: PostgresContainer) -> Callable[..., str]:
+    """Makes a synthetic employee (in ORG unless told otherwise); returns its ID."""
+
+    def make(org: uuid.UUID = ORG) -> str:
+        employee_id = uuid.uuid4()
+        with psycopg.connect(seeded.get_connection_url(), autocommit=True) as conn:
+            insert_employee(conn, employee_id, org)
+        return str(employee_id)
+
+    return make
 
 
 @pytest.fixture
@@ -197,14 +211,31 @@ def test_invalid_invites_are_refused(api: Api, body: dict[str, Any]) -> None:
     assert api("POST", key=new_key(), json=body).status_code == 422
 
 
-def test_duplicate_email_and_linked_employee_are_conflicts(api: Api) -> None:
+@pytest.mark.parametrize("where", ["missing", "other_org"])
+def test_linking_an_employee_outside_the_org_is_refused(
+    api: Api, employee: Callable[..., str], where: str
+) -> None:
+    target = str(uuid.uuid4()) if where == "missing" else employee(OTHER_ORG)
+    hr = invited(api)
+
+    invite = api("POST", key=new_key(), json=invite_body("nurse", employee_id=target))
+    link = api("PATCH", f"/{hr}", json={"role": "nurse", "employee_id": target, "version": 1})
+
+    for response in (invite, link):
+        assert response.status_code == 422
+        assert response.json()["detail"] == "The employee does not exist."
+
+
+def test_duplicate_email_and_linked_employee_are_conflicts(
+    api: Api, employee: Callable[..., str]
+) -> None:
     body = invite_body()
-    employee = str(uuid.uuid4())
-    invited(api, "nurse", employee_id=employee)
+    linked_employee = employee()
+    invited(api, "nurse", employee_id=linked_employee)
 
     api("POST", key=new_key(), json=body)
     duplicate = api("POST", key=new_key(), json={**body, "email": body["email"].upper()})
-    linked = api("POST", key=new_key(), json=invite_body("nurse", employee_id=employee))
+    linked = api("POST", key=new_key(), json=invite_body("nurse", employee_id=linked_employee))
 
     assert duplicate.json()["code"] == "duplicate"
     assert linked.json()["code"] == "employee_already_linked"
@@ -291,8 +322,10 @@ def test_admin_cannot_change_own_role_or_deactivate_self_but_can_rename(api: Api
     assert rename.status_code == 200
 
 
-def test_changing_a_nurse_to_another_role_unlinks_the_employee(api: Api) -> None:
-    nurse = invited(api, "nurse", employee_id=str(uuid.uuid4()))
+def test_changing_a_nurse_to_another_role_unlinks_the_employee(
+    api: Api, employee: Callable[..., str]
+) -> None:
+    nurse = invited(api, "nurse", employee_id=employee())
 
     changed = api("PATCH", f"/{nurse}", json={"role": "hr", "version": 1}).json()
 
@@ -351,13 +384,15 @@ def test_resend_invite_renews_expired_invites_only(api: Api, seeded: PostgresCon
     assert active.json()["code"] == "wrong_status"
 
 
-def test_linking_a_linked_employee_conflicts_and_a_nurse_needs_one(api: Api) -> None:
-    employee = str(uuid.uuid4())
-    invited(api, "nurse", employee_id=employee)
-    other_nurse = invited(api, "nurse", employee_id=str(uuid.uuid4()))
+def test_linking_a_linked_employee_conflicts_and_a_nurse_needs_one(
+    api: Api, employee: Callable[..., str]
+) -> None:
+    linked_employee = employee()
+    invited(api, "nurse", employee_id=linked_employee)
+    other_nurse = invited(api, "nurse", employee_id=employee())
     hr = invited(api)
 
-    taken = api("PATCH", f"/{other_nurse}", json={"employee_id": employee, "version": 1})
+    taken = api("PATCH", f"/{other_nurse}", json={"employee_id": linked_employee, "version": 1})
     unlinked = api("PATCH", f"/{hr}", json={"role": "nurse", "version": 1})
 
     assert taken.json()["code"] == "employee_already_linked"
@@ -421,12 +456,11 @@ def test_refused_first_sign_ins_are_audited(
 
 
 def test_every_administration_action_is_audited_with_old_and_new_values(
-    api: Api, seeded: PostgresContainer
+    api: Api, seeded: PostgresContainer, employee: Callable[..., str]
 ) -> None:
-    employee = uuid.uuid4()
-    user = invited(api, "nurse", employee_id=str(employee))
-    new_employee = uuid.uuid4()
-    api("PATCH", f"/{user}", json={"employee_id": str(new_employee), "version": 1})
+    first_employee, new_employee = employee(), employee()
+    user = invited(api, "nurse", employee_id=first_employee)
+    api("PATCH", f"/{user}", json={"employee_id": new_employee, "version": 1})
     api("PATCH", f"/{user}", json={"display_name": "Renamed Person", "version": 2})
     api("PATCH", f"/{user}", json={"role": "hr", "version": 3})
     api("POST", f"/{user}/deactivate", key=new_key(), json={"reason": "a private reason"})
@@ -443,12 +477,12 @@ def test_every_administration_action_is_audited_with_old_and_new_values(
     assert all(actor == ADMIN for _, actor, _ in trail)
     assert [(action, detail) for action, _, detail in trail] == [
         ("user.invite", {"new_role": "nurse", "new_status": "invited",
-                         "new_employee_id": str(employee)}),
-        ("user.link_employee", {"old_employee_id": str(employee),
-                                "new_employee_id": str(new_employee)}),
+                         "new_employee_id": first_employee}),
+        ("user.link_employee", {"old_employee_id": first_employee,
+                                "new_employee_id": new_employee}),
         ("user.update", {}),
         ("user.change_role", {"old_role": "nurse", "new_role": "hr"}),
-        ("user.link_employee", {"old_employee_id": str(new_employee), "new_employee_id": None}),
+        ("user.link_employee", {"old_employee_id": new_employee, "new_employee_id": None}),
         ("user.deactivate", {"old_status": "invited", "new_status": "deactivated"}),
         ("user.reactivate", {"old_status": "deactivated", "new_status": "invited"}),
         ("user.resend_invite", {"old_status": "expired", "new_status": "invited"}),

@@ -222,6 +222,15 @@ Each record explains a decision, why it was made, and what it costs. Coding agen
 - **Alternatives:** Leave the checkpoint outside RLS and rely on the `thread_id` check only — breaks rule 2 for the largest PHI store on an explicit "never." Keep PHI out of the checkpoint by storing only references — does not help, because messages already carry PHI into the checkpoint regardless.
 - **Consequences:** Rule 2 holds for the checkpoint as for every other table, with the library unmodified. Cost: custom RLS and a defaulted column sit on vendor-owned tables, so a `langgraph-checkpoint-postgres` upgrade can change them — a migration plus a test must re-verify the RLS and default survive each upgrade (`# ponytail: custom RLS on vendor tables — re-verify on every checkpointer upgrade`). Checkpoint retention/purge on session delete is handled separately (open task).
 
+## ADR-028: Field encryption with KMS envelope keys and a re-encrypt command
+
+- **Status:** Accepted
+- **Date:** 2026-12-01
+- **Context:** `_enc` columns (SECURITY.md §Encryption) were encrypted with a local AES key from the environment, which is refused in production. Production needs keys held in AWS KMS, a way to rotate keys, and a path to move existing values off the local key.
+- **Decision:** Envelope encryption (`app/core/crypto.py`). At startup each process gets one data key from KMS (`GenerateDataKey`, AES-256, fixed encryption context) and encrypts values locally with AES-256-GCM, binding each value to its org, row and column. A stored value starts with a format byte: `` local key, `` KMS (followed by the wrapped data key, nonce and ciphertext). Readers unwrap each distinct data key once with KMS `Decrypt` and cache it in the process. New values use the configured backend; older formats stay readable while their key is configured. Rotation: KMS automatic key rotation (old wrapped keys keep working), plus `make reencrypt-fields`, which rewrites every value not in the current format, per org as `system`, so an old key can then be removed. If KMS cannot be reached at startup, the process does not start; a value whose key is not configured fails to decrypt (never an empty value).
+- **Alternatives:** KMS `Encrypt`/`Decrypt` per value — simplest, and the plaintext key never leaves KMS, but one network call per field read or write (slow list pages, KMS quotas and cost). A database table of wrapped keys — more moving parts with no benefit over storing the wrapped key in each value.
+- **Consequences:** One KMS call per process start and one per distinct data key read. A plaintext data key lives in process memory while the process runs. Each value is about 200 bytes larger (the wrapped key). Every new `_enc` column must be added to `app/reencrypt.py`. The decrypt API is async (it may call KMS).
+
 ---
 
 ## Template

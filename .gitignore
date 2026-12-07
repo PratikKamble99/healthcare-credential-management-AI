@@ -9,3 +9,6 @@ node_modules/
 dist/
 playwright-report/
 test-results/
+
+# Local document storage (STORAGE_LOCAL_PATH): uploaded files are never committed
+.data/

@@ -39,6 +39,10 @@ SAFE_KEYS = frozenset(
         "error_code", "error_type", "reason_code", "action", "resource_type",
         # User administration audit values: roles and account statuses only.
         "old_role", "new_role", "old_status", "new_status",
+        # Required-credentials audit values: credential type codes (`[a-z0-9_]`), not PHI.
+        "old_credential_types", "new_credential_types",
+        # Approval decision audit: the kind (fixed vocabulary, API_SPEC.md §5).
+        "approval_kind",
     }
 )  # fmt: skip
 SAFE_SUFFIXES = ("_id", "_ids", "_count", "_ms")

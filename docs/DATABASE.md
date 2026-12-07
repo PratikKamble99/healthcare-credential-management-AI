@@ -45,26 +45,27 @@ erDiagram
 | --- | --- | --- |
 | `organizations` | `id, name, timezone` | |
 | `roles` | `name` (`hr`, `nurse`, `compliance_officer`, `admin`), `description` | Seeded |
-| `users` | `id, org_id, email, display_name, role, status, idp_issuer?, idp_subject?, employee_id?, invited_by, invited_at, invite_expires_at, activated_at?, deactivated_at?, deactivated_by?, deactivation_reason?, last_login_at?, version` | Status `invited, active, expired, deactivated`. `uq_users_org_email`; `uq_users_issuer_subject`; `uq_users_employee_id` (one user per employee). Role and status change only through the `users` service; history kept in `audit_log` with old and new values |
+| `users` | `id, org_id, email, display_name, role, status, idp_issuer?, idp_subject?, employee_id?, invited_by, invited_at, invite_expires_at, activated_at?, deactivated_at?, deactivated_by?, deactivation_reason?, last_login_at?, version` | Status `invited, active, expired, deactivated`. `uq_users_org_email`; `uq_users_issuer_subject`; `uq_users_employee_id` (one user per employee); `fk_users_employee` on `(org_id, employee_id)` → `employees (org_id, id)`, so a link to a missing or other-org employee is refused (the users service returns 422). Role and status change only through the `users` service; history kept in `audit_log` with old and new values |
 | `feature_flags` | `key, org_id, enabled, roles[], user_ids[]` | |
 
 ### Employees and credentials
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
-| `employees` | `id, org_id, first_name, last_name, email, phone_enc, job_role, department, npi, hire_date, status, version` | `uq_employees_org_email`; status `onboarding, active, inactive` |
-| `required_credentials` | `org_id, job_role, credential_type, registry_check` | PK on all three first columns; `registry_check` true/false |
-| `documents` | `id, org_id, employee_id, uploaded_by, doc_type, storage_key, sha256, mime_type, size_bytes, created_at` | `ix_documents_org_sha256` to detect re-uploads |
-| `credentials` | `id, org_id, employee_id, document_id, credential_type, license_number_enc, license_number_hash, issuing_state, holder_name, issue_date, expiry_date, field_confidence jsonb, status, version` | Status `pending, verified, failed, needs_review, expired, rejected`; `ix_credentials_org_expiry`; `ix_credentials_license_hash` |
+| `employees` | `id, org_id, first_name, last_name, email, phone_enc, job_role, department, npi, hire_date, status, version` | Migration `0010`. `uq_employees_org_email` (case-insensitive); `uq_employees_org_id` `(org_id, id)` is the target of every foreign key to an employee, so links never cross orgs; status `onboarding, active, inactive` (default `onboarding`). Required: names, email, job role. `phone_enc`, `department`, `npi`, `hire_date` optional |
+| `required_credentials` | `org_id, job_role, credential_type, registry_check` | PK on all three first columns; `registry_check` true/false. Compliance Officers replace a job role's list through the API (delete + insert, migration `0012`); `make seed` loads the demo org's rows (policy `required_credentials_seed_insert TO app_migrator`, migration `0011`) |
+| `documents` | `id, org_id, employee_id, uploaded_by, doc_type, storage_key, sha256, mime_type, size_bytes, created_at` | `ix_documents_org_sha256` to detect re-uploads; `fk_documents_employee` on `(org_id, employee_id)`; `uq_documents_org_id` and `uq_documents_org_employee_id` (migration `0013`) are the targets of the credential and run foreign keys. `doc_type` matches `[a-z0-9_]{1,64}` (checked by the API). The same file (`sha256`) for the same employee is linked to the existing row, not stored again |
+| `credentials` | `id, org_id, employee_id, document_id, credential_type, license_number_enc, license_number_hash, issuing_state, holder_name, issue_date, expiry_date, field_confidence jsonb, status, version` | Migration `0013`. Status `pending, verified, failed, needs_review, expired, rejected` (default `pending`); one credential per document (`uq_credentials_document`); `fk_credentials_document` on `(org_id, employee_id, document_id)`, so a credential always belongs to its document's employee and org; `license_number_hash` is a keyed hash (bytea); `ix_credentials_org_expiry`; `ix_credentials_org_license_hash` |
 
 ### Verification and review
 
 | Table | Key columns | Notes |
 | --- | --- | --- |
-| `verification_runs` | `id, org_id, document_id, credential_id?, thread_id, graph_version, status, verdict?, summary, model_versions jsonb, prompt_versions jsonb, started_at, finished_at` | `thread_id` unique. Model and prompt versions kept for audit replay |
-| `verification_checks` | `id, run_id, org_id, check_name, source, result, detail jsonb` | Source `rules, gov_api, internal`; result `pass, warn, fail, unknown` |
-| `field_corrections` | `id, run_id, org_id, field, original_value_enc, new_value_enc, corrected_by, corrected_at` | Feeds the extraction eval set (after de-identification) |
-| `approvals` | `id, org_id, thread_id, kind, required_role, requested_for_user_id?, payload jsonb, allowed_actions[], status, decided_by?, decided_at?, decision jsonb?, comment?, expires_at?` | `uq_approvals_thread_kind_step` makes creation idempotent; status `pending, approved, rejected, edited, cancelled, expired` |
+| `verification_runs` | `id, org_id, document_id, credential_id?, thread_id, graph_version, status, verdict?, summary, model_versions jsonb, prompt_versions jsonb, started_at, finished_at` | Migration `0013`. Status `queued, running, awaiting_review, completed, failed_system` (default `queued`); verdict `pass, fail, needs_review, rejected` (API_SPEC.md). `thread_id` unique. Document and credential foreign keys include `org_id`. Model and prompt versions kept for audit replay. `ix_verification_runs_org_status`, `ix_verification_runs_org_document` |
+| `verification_checks` | `id, run_id, org_id, check_name, source, result, detail jsonb, created_at` | Migration `0013`. Source `rules, gov_api, internal`; result `pass, warn, fail, unknown`; run foreign key on `(org_id, run_id)` |
+| `field_corrections` | `id, run_id, org_id, field, original_value_enc, new_value_enc, corrected_by, corrected_at` | Migration `0013`. Values encrypted (bytea); run foreign key on `(org_id, run_id)`. Feeds the extraction eval set (after de-identification) |
+| `oig_exclusions` | `id bigint identity, last_name, first_name, middle_name, npi, state, excl_type, excl_date, loaded_at` | Migration `0014`. Copy of the public OIG LEIE list; belongs to no org. RLS forced: only `system` reads, inserts and deletes (no other role sees a row). The loader (`registries/oig.py`, weekly job and `make load-oig`) swaps the whole list in one transaction and refuses a short or malformed file. No date of birth or address stored. `ix_oig_exclusions_npi`, `ix_oig_exclusions_last_name` (`lower(last_name)`) |
+| `approvals` | `id, org_id, thread_id, kind, step, required_role, requested_for_user_id?, run_id?, payload jsonb, allowed_actions text[], status, decided_by?, decided_at?, decision jsonb?, comment?, expires_at?, created_at` | Migration `0015`. `uq_approvals_thread_kind_step` makes creation idempotent; kind `low_confidence, failed_verification, report_signoff, chat_confirmation`; status `pending, approved, rejected, edited, cancelled, expired`; `required_role` `hr, nurse, compliance_officer` (never admin). A chat confirmation must name `requested_for_user_id`; an approved/rejected/edited row must have `decided_by` and `decided_at`. `run_id` foreign key on `(org_id, run_id)`; the report link comes with `compliance_reports` (M8). RLS also enforces "first decision wins": people update only rows that are still `pending`, and never record another user as `decided_by` |
 
 ### Policies and retrieval
 
@@ -113,7 +114,8 @@ All business tables have RLS **enabled and forced**. The RLS suite (`backend/tes
 | --- | --- | --- | --- | --- | --- |
 | users | Read own row | Read own row | Read own row | Read and write in org | Read |
 | employees | Read and write in org | Read own only | Read in org | Read in org (the API returns name, job role and department only) | Read and write in org |
-| documents, credentials, runs, checks, corrections | Read and write in org | Read own only | Read in org | None | Read and write in org |
+| documents, credentials, runs, checks, corrections | Read and write in org | Read own only (credentials by `employee_id`; a run if its document is visible; a check or correction if its run is visible) | Read in org | None | Read and write in org (no deletes) |
+| required_credentials | Read in org | Read in org | Read, insert and delete in org | None | Read in org |
 | approvals | Rows with `required_role = hr` | Own chat confirmations | Rows with `required_role = compliance_officer` | None | Read and write |
 | policies, policy_chunks | Read where `hr` in audience | Read where `nurse` in audience | Read and write all | None | Read and write |
 | compliance_reports | None | None | Read and write | None | Read and write |
@@ -131,7 +133,7 @@ All business tables have RLS **enabled and forced**. The RLS suite (`backend/tes
 
 | Role | Used by | Rights |
 | --- | --- | --- |
-| `app_migrator` | Migrations and the `make bootstrap-admin` operator command only | Owns schema objects; policies `TO app_migrator` (migrations `0002`, `0005`) let sign-in functions and bootstrap read and write the few rows they need |
+| `app_migrator` | Migrations and the `make bootstrap-admin` operator command only | Owns schema objects; policies `TO app_migrator` (migrations `0002`, `0005`, `0010`, `0011`) let sign-in functions, bootstrap and `make seed` read and write the few rows they need |
 | `app_rw` | API and workers | DML on business tables, subject to RLS; no DDL |
 | `sql_reader` | The org Q&A SQL tool only | `SELECT` on approved views only |
 

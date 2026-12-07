@@ -46,6 +46,7 @@ All errors use RFC 9457 problem details with these members:
 | `validation_failed` | 422 | Field validation errors |
 | `file_too_large` | 413 | Upload over the limit |
 | `file_type_not_allowed` | 415 | Content type not in the allow-list |
+| `file_rejected` | 422 | The malware scan flagged the upload |
 | `not_authenticated` | 401 | Missing or invalid token |
 | `user_not_registered` | 403 | Signed in at the identity provider, but no Admin has added this person |
 | `invite_expired` | 403 | First sign-in after the invitation expired |
@@ -67,7 +68,7 @@ All errors use RFC 9457 problem details with these members:
 | `wrong_status` | 409 | The record's status does not allow this action (e.g. reactivating a user who is not deactivated) |
 | `rate_limited` | 429 | Per-user rate limit |
 | `budget_exceeded` | 429 | Token or cost budget reached |
-| `dependency_unavailable` | 503 | Model, OCR or registry down after retries |
+| `dependency_unavailable` | 503 | Model, OCR or registry down after retries; malware scanner down or not answering (upload refused) |
 | `internal_error` | 500 | Anything unexpected |
 
 New codes are added here first, then in code.

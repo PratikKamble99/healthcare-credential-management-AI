@@ -53,6 +53,18 @@ def seeded(migrated: PostgresContainer) -> PostgresContainer:
                     " now() - %s::interval)",
                     (org, USER, key, ago),
                 )
+            for step, status, expires_in in [
+                ("hk-appr-overdue", "pending", "-1 minute"),
+                ("hk-appr-future", "pending", "1 day"),
+                ("hk-appr-no-expiry", "pending", None),
+                ("hk-appr-cancelled", "cancelled", "-1 day"),
+            ]:
+                conn.execute(
+                    "INSERT INTO approvals (id, org_id, thread_id, kind, step, required_role,"
+                    " allowed_actions, status, expires_at) VALUES (gen_random_uuid(), %s, %s,"
+                    " 'low_confidence', %s, 'hr', '{approve}', %s, now() + %s::interval)",
+                    (org, f"hk:{org}", step, status, expires_in),
+                )
         for task, status, ago in [
             ("hk.succeeded_old", "succeeded", OLD),
             ("hk.cancelled_old", "cancelled", OLD),
@@ -106,6 +118,8 @@ async def test_purge_deletes_only_what_is_past_retention(
         assert names(seeded, "SELECT key FROM idempotency_keys WHERE org_id = %s", org) == {
             "hk-key-live"
         }
+        expired = "SELECT step FROM approvals WHERE org_id = %s AND status = 'expired'"
+        assert names(seeded, expired, org) == {"hk-appr-overdue"}  # decided items untouched
     jobs = "SELECT task_name FROM procrastinate_jobs WHERE task_name LIKE 'hk.%%'"
     assert names(seeded, jobs) == {"hk.failed_old", "hk.succeeded_recent", "hk.todo_old"}
 

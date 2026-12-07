@@ -28,6 +28,10 @@ _SENT_OUTBOX = text(
     "DELETE FROM outbox WHERE dispatched_at < now() - make_interval(hours => :hours)"
 )
 _EXPIRED_KEYS = text("DELETE FROM idempotency_keys")
+# Deciding already refuses an overdue item; this only makes its status say so.
+_EXPIRED_APPROVALS = text(
+    "UPDATE approvals SET status = 'expired' WHERE status = 'pending' AND expires_at <= now()"
+)
 # Idle threads with more than one checkpoint per namespace (= history left to trim).
 # ponytail: no batch limit; add one if a run ever trims too many threads at once.
 _IDLE_THREADS = text(
@@ -43,13 +47,14 @@ async def purge(db: Database, jobs: JobManager) -> None:
     )
     async with db.engine.connect() as conn:  # no RLS values: only the function returns data
         org_ids = list((await conn.execute(_ORG_IDS)).scalars())
-    outbox = keys = threads = 0
+    outbox = keys = approvals = threads = 0
     for org_id in org_ids:
         system = RlsContext(org_id, "system")
         async with db.unit_of_work(system) as session:
             hours = {"hours": OUTBOX_RETENTION_HOURS}
             outbox += (await session.execute(_SENT_OUTBOX, hours)).rowcount  # type: ignore[attr-defined]
             keys += (await session.execute(_EXPIRED_KEYS)).rowcount  # type: ignore[attr-defined]
+            approvals += (await session.execute(_EXPIRED_APPROVALS)).rowcount  # type: ignore[attr-defined]
             idle = await session.execute(_IDLE_THREADS, {"hours": CHECKPOINT_IDLE_HOURS})
             idle_ids = list(idle.scalars())
         for thread_id in idle_ids:  # one transaction each: a failure loses one thread only
@@ -57,7 +62,7 @@ async def purge(db: Database, jobs: JobManager) -> None:
         threads += len(idle_ids)
     log.info(
         "housekeeping.done", org_count=len(org_ids), outbox_count=outbox, key_count=keys,
-        thread_count=threads,
+        approval_count=approvals, thread_count=threads,
     )  # fmt: skip
 
 

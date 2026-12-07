@@ -10,6 +10,7 @@ rows. Changes are rolled back after each case.
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, get_args
 
 import psycopg
@@ -53,6 +54,36 @@ class Table:
 ALL = set(ROLES)
 PEOPLE: set[DbRole] = {"hr", "nurse", "compliance_officer", "admin"}
 ALL_A_USERS = {"rls-hr", "rls-nurse", "rls-compliance_officer", "rls-admin"}
+ORG_A_EMPLOYEES = {"rls-emp-nurse", "rls-emp-other"}
+# "rls-doc-free" has no credential yet, so inserting a credential has a document to use.
+ORG_A_DOCUMENTS = {"rls-doc-nurse", "rls-doc-other", "rls-doc-free"}
+OTHER_EMPLOYEE, EMPLOYEE_B = uuid.uuid4(), uuid.uuid4()
+DOCS = {label: uuid.uuid4() for label in ("nurse", "other", "free", "b")}
+RUNS = {label: uuid.uuid4() for label in ("nurse", "other", "b")}
+# step label, org, kind, required_role, requested_for (USERS key), decided
+APPROVALS = [
+    ("rls-appr-hr", ORG_A, "low_confidence", "hr", None, False),
+    ("rls-appr-hr-done", ORG_A, "low_confidence", "hr", None, True),
+    ("rls-appr-co", ORG_A, "failed_verification", "compliance_officer", None, False),
+    ("rls-appr-chat-nurse", ORG_A, "chat_confirmation", "nurse", "nurse", False),
+    ("rls-appr-chat-hr", ORG_A, "chat_confirmation", "hr", "hr", False),
+    ("rls-appr-b", ORG_B, "low_confidence", "hr", None, False),
+]
+APPROVALS_A = {step for step, org, *_ in APPROVALS if org == ORG_A}
+
+
+def verification_table(name: str, label: str, insert: str, prefix: str) -> Table:
+    """credentials, runs, checks, corrections: one row per seeded document (or run) in
+    each org. HR and system write in org, CO reads in org, the nurse reads own (0013)."""
+    org_a = {f"rls-{prefix}-nurse", f"rls-{prefix}-other"}
+    return Table(
+        name, label, insert,
+        select={"hr": org_a, "compliance_officer": org_a, "system": org_a,
+                "nurse": {f"rls-{prefix}-nurse"}},
+        may_insert={"hr", "system"},
+        update={"hr": 2, "system": 2},
+    )  # fmt: skip
+
 
 TABLES = [
     Table(
@@ -114,12 +145,91 @@ TABLES = [
         update={**{role: 1 for role in PEOPLE}, "hr": 2},
         delete={**{role: 1 for role in PEOPLE}, "hr": 2, "system": 4},
     ),
+    Table(
+        "employees", "first_name",
+        "INSERT INTO employees (id, org_id, first_name, last_name, email, job_role) VALUES"
+        " (gen_random_uuid(), :org, 'n', 'n', gen_random_uuid() || '@example.com', 'r')",
+        select={**{role: ORG_A_EMPLOYEES for role in ROLES}, "nurse": {"rls-emp-nurse"}},
+        may_insert={"hr", "system"},
+        update={"hr": 2, "system": 2},
+    ),
+    Table(
+        "required_credentials", "credential_type",
+        "INSERT INTO required_credentials (org_id, job_role, credential_type)"
+        " VALUES (:org, 'r', gen_random_uuid()::text)",
+        select={role: {"rls-req-a"} for role in ("hr", "nurse", "compliance_officer", "system")},
+        # Compliance Officers replace lists (delete + insert, migration 0012).
+        may_insert={"compliance_officer"},
+        delete={"compliance_officer": 1},
+    ),
+    Table(
+        "documents", "doc_type",
+        # The employee and uploader are looked up under the caller's RLS (system has no user).
+        "INSERT INTO documents (id, org_id, employee_id, uploaded_by, doc_type, storage_key,"
+        " sha256, mime_type, size_bytes) VALUES (gen_random_uuid(), :org,"
+        " (SELECT id FROM employees WHERE org_id = :org LIMIT 1),"
+        " coalesce(CAST(:user AS uuid), (SELECT id FROM users LIMIT 1)),"
+        " 'n', 'k', 'h', 'application/pdf', 1)",
+        select={
+            "hr": ORG_A_DOCUMENTS, "compliance_officer": ORG_A_DOCUMENTS,
+            "system": ORG_A_DOCUMENTS, "nurse": {"rls-doc-nurse"},
+        },
+        may_insert={"hr", "system"},
+        update={"hr": 3, "system": 3},
+    ),
+    verification_table(
+        "credentials", "credential_type",
+        "INSERT INTO credentials (id, org_id, employee_id, document_id, credential_type)"
+        " SELECT gen_random_uuid(), :org, d.employee_id, d.id, 'n' FROM (SELECT 1) AS one"
+        " LEFT JOIN documents d ON d.org_id = :org AND d.doc_type = 'rls-doc-free'",
+        "cred",
+    ),
+    verification_table(
+        "verification_runs", "summary",
+        "INSERT INTO verification_runs (id, org_id, document_id, thread_id, graph_version)"
+        " VALUES (gen_random_uuid(), :org, (SELECT id FROM documents WHERE org_id = :org"
+        " LIMIT 1), gen_random_uuid()::text, 'v1')",
+        "run",
+    ),
+    verification_table(
+        "verification_checks", "check_name",
+        "INSERT INTO verification_checks (id, run_id, org_id, check_name, source, result)"
+        " VALUES (gen_random_uuid(), (SELECT id FROM verification_runs WHERE org_id = :org"
+        " LIMIT 1), :org, 'n', 'rules', 'pass')",
+        "check",
+    ),
+    verification_table(
+        "field_corrections", "field",
+        "INSERT INTO field_corrections (id, run_id, org_id, field, corrected_by)"
+        " VALUES (gen_random_uuid(), (SELECT id FROM verification_runs WHERE org_id = :org"
+        " LIMIT 1), :org, 'n', coalesce(CAST(:user AS uuid), (SELECT id FROM users LIMIT 1)))",
+        "corr",
+    ),
+    Table(
+        "approvals", "step",
+        # A chat confirmation for the caller (system: for any user in the org).
+        "INSERT INTO approvals (id, org_id, thread_id, kind, step, required_role,"
+        " requested_for_user_id, allowed_actions) VALUES (gen_random_uuid(), :org, 't',"
+        " 'chat_confirmation', gen_random_uuid()::text,"
+        " CASE WHEN rls_role() IN ('hr', 'nurse', 'compliance_officer') THEN rls_role()"
+        " ELSE 'hr' END, coalesce(CAST(:user AS uuid), (SELECT id FROM users LIMIT 1)),"
+        " '{confirm}')",
+        select={
+            "hr": {"rls-appr-hr", "rls-appr-hr-done", "rls-appr-chat-hr"},
+            "compliance_officer": {"rls-appr-co"},
+            "nurse": {"rls-appr-chat-nurse"},
+            "system": APPROVALS_A,
+        },
+        may_insert={"hr", "nurse", "compliance_officer", "system"},
+        # People change only pending rows they see; decided rows are final.
+        update={"hr": 2, "compliance_officer": 1, "nurse": 1, "system": 5},
+    ),
 ]  # fmt: skip
 
 # Tables without RLS, on purpose.
 NO_RLS = {"alembic_version", "roles", "checkpoint_migrations"}  # no org data
 # LangGraph checkpoint tables: per-role rules tested in test_checkpoint.py (thread-based).
-COVERED_ELSEWHERE = {"checkpoints", "checkpoint_blobs", "checkpoint_writes"}
+COVERED_ELSEWHERE = {"checkpoints", "checkpoint_blobs", "checkpoint_writes", "oig_exclusions"}
 TEST_TABLES = {"rls_probe"}  # created by test_db.py
 NO_RLS_PREFIX = "procrastinate_"  # job queue: arguments hold IDs only (migration 0003)
 
@@ -131,6 +241,22 @@ def seeded(migrated: PostgresContainer) -> PostgresContainer:
         conn.execute(
             "INSERT INTO organizations (id, name, timezone) VALUES"
             " (%s, 'rls-org-a', 'UTC'), (%s, 'rls-org-b', 'UTC')",
+            (ORG_A, ORG_B),
+        )
+        employees = [
+            (NURSE_EMPLOYEE, ORG_A, "rls-emp-nurse"),
+            (OTHER_EMPLOYEE, ORG_A, "rls-emp-other"),
+            (EMPLOYEE_B, ORG_B, "rls-emp-b"),
+        ]
+        for employee_id, org, label in employees:
+            conn.execute(
+                "INSERT INTO employees (id, org_id, first_name, last_name, email, job_role)"
+                " VALUES (%s, %s, %s, 'n', %s, 'r')",
+                (employee_id, org, label, f"{label}@example.com"),
+            )  # fmt: skip
+        conn.execute(
+            "INSERT INTO required_credentials (org_id, job_role, credential_type) VALUES"
+            " (%s, 'r', 'rls-req-a'), (%s, 'r', 'rls-req-b')",
             (ORG_A, ORG_B),
         )
         people = [(u, ORG_A, role, f"rls-{role}") for role, u in USERS.items()]
@@ -169,6 +295,51 @@ def seeded(migrated: PostgresContainer) -> PostgresContainer:
             " VALUES (%s, %s, 'rls-key-live', 'e', 'h')",
             (ORG_A, USERS["hr"]),
         )
+        documents = [
+            ("nurse", NURSE_EMPLOYEE, ORG_A, USERS["hr"]),
+            ("other", OTHER_EMPLOYEE, ORG_A, USERS["hr"]),
+            ("free", OTHER_EMPLOYEE, ORG_A, USERS["hr"]),
+            ("b", EMPLOYEE_B, ORG_B, USER_B),
+        ]
+        for label, employee_id, org, uploader in documents:
+            conn.execute(
+                "INSERT INTO documents (id, org_id, employee_id, uploaded_by, doc_type,"
+                " storage_key, sha256, mime_type, size_bytes) VALUES (%s,"
+                " %s, %s, %s, %s, 'k', 'h', 'application/pdf', 1)",
+                (DOCS[label], org, employee_id, uploader, f"rls-doc-{label}"),
+            )  # fmt: skip
+        for label, employee_id, org, uploader in documents:
+            if label == "free":
+                continue
+            conn.execute(
+                "INSERT INTO credentials (id, org_id, employee_id, document_id, credential_type)"
+                " VALUES (gen_random_uuid(), %s, %s, %s, %s)",
+                (org, employee_id, DOCS[label], f"rls-cred-{label}"),
+            )
+            conn.execute(
+                "INSERT INTO verification_runs (id, org_id, document_id, thread_id,"
+                " graph_version, summary) VALUES (%s, %s, %s, %s, 'v1', %s)",
+                (RUNS[label], org, DOCS[label], f"verification:{RUNS[label]}", f"rls-run-{label}"),
+            )
+            conn.execute(
+                "INSERT INTO verification_checks (id, run_id, org_id, check_name, source, result)"
+                " VALUES (gen_random_uuid(), %s, %s, %s, 'rules', 'pass')",
+                (RUNS[label], org, f"rls-check-{label}"),
+            )
+            conn.execute(
+                "INSERT INTO field_corrections (id, run_id, org_id, field, corrected_by)"
+                " VALUES (gen_random_uuid(), %s, %s, %s, %s)",
+                (RUNS[label], org, f"rls-corr-{label}", uploader),
+            )  # fmt: skip
+        for step, org, kind, role, requester, decided in APPROVALS:
+            conn.execute(
+                "INSERT INTO approvals (id, org_id, thread_id, kind, step, required_role,"
+                " requested_for_user_id, allowed_actions, status, decided_by, decided_at)"
+                " VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, '{approve}', %s, %s, %s)",
+                (org, f"thread-{step}", kind, step, role, USERS.get(requester or ""),
+                 "approved" if decided else "pending", USERS["hr"] if decided else None,
+                 datetime.now(UTC) if decided else None),
+            )  # fmt: skip
     return migrated
 
 

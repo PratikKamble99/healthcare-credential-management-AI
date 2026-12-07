@@ -17,9 +17,13 @@ class Action(StrEnum):
     EMPLOYEE_UPDATE = "employee.update"
     EMPLOYEE_READ = "employee.read"
     EMPLOYEE_DIRECTORY = "employee.directory"
+    REQUIRED_CREDENTIALS_READ = "required_credentials.read"
+    REQUIRED_CREDENTIALS_MANAGE = "required_credentials.manage"
+    CREDENTIAL_READ_OWN = "credential.read_own"
     DOCUMENT_UPLOAD = "document.upload"
     DOCUMENT_PREVIEW = "document.preview"
     VERIFICATION_READ = "verification.read"
+    APPROVAL_READ = "approval.read"
     APPROVAL_DECIDE_LOW_CONFIDENCE = "approval.decide.low_confidence"
     APPROVAL_DECIDE_FAILED_VERIFICATION = "approval.decide.failed_verification"
     APPROVAL_DECIDE_REPORT_SIGNOFF = "approval.decide.report_signoff"
@@ -70,9 +74,13 @@ POLICY: dict[Action, dict[Role, Scope]] = {
     Action.EMPLOYEE_UPDATE: {"hr": _ORG},
     Action.EMPLOYEE_READ: {"hr": _ORG, "nurse": _OWN, "compliance_officer": _ORG},
     Action.EMPLOYEE_DIRECTORY: _ADMIN_ORG,  # name, job role, department only
+    Action.REQUIRED_CREDENTIALS_READ: {"hr": _ORG, "compliance_officer": _ORG},
+    Action.REQUIRED_CREDENTIALS_MANAGE: {"compliance_officer": _ORG},
+    Action.CREDENTIAL_READ_OWN: {"nurse": _OWN},
     Action.DOCUMENT_UPLOAD: {"hr": _ORG},
     Action.DOCUMENT_PREVIEW: {"hr": _ORG, "nurse": _OWN, "compliance_officer": _ORG},
     Action.VERIFICATION_READ: {"hr": _ORG, "nurse": _OWN, "compliance_officer": _ORG},
+    Action.APPROVAL_READ: {"hr": Scope.REQUIRED_ROLE, "compliance_officer": Scope.REQUIRED_ROLE},
     Action.APPROVAL_DECIDE_LOW_CONFIDENCE: {"hr": Scope.REQUIRED_ROLE},
     Action.APPROVAL_DECIDE_FAILED_VERIFICATION: {"compliance_officer": Scope.REQUIRED_ROLE},
     Action.APPROVAL_DECIDE_REPORT_SIGNOFF: {"compliance_officer": Scope.REQUIRED_ROLE},

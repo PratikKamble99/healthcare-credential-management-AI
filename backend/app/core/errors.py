@@ -27,6 +27,7 @@ class ErrorCode(StrEnum):
     VALIDATION_FAILED = "validation_failed"
     FILE_TOO_LARGE = "file_too_large"
     FILE_TYPE_NOT_ALLOWED = "file_type_not_allowed"
+    FILE_REJECTED = "file_rejected"
     NOT_AUTHENTICATED = "not_authenticated"
     USER_NOT_REGISTERED = "user_not_registered"
     INVITE_EXPIRED = "invite_expired"
@@ -70,6 +71,9 @@ _CATALOGUE: dict[ErrorCode, _Entry] = {
     ErrorCode.FILE_TOO_LARGE: _Entry(413, "File too large", "The file is over the size limit."),
     ErrorCode.FILE_TYPE_NOT_ALLOWED: _Entry(
         415, "File type not allowed", "Upload a PDF, PNG or JPEG file."
+    ),
+    ErrorCode.FILE_REJECTED: _Entry(
+        422, "File rejected", "This file was rejected by the security scan.", logging.WARNING
     ),
     ErrorCode.NOT_AUTHENTICATED: _Entry(401, "Not signed in", "Sign in and try again."),
     ErrorCode.USER_NOT_REGISTERED: _Entry(
